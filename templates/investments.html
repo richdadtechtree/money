@@ -106,6 +106,7 @@
 
 <ul class="nav nav-tabs mb-3" id="investTabs">
   <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#tab-stocks">주식·ETF</a></li>
+  <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-dc" id="dcTabBtn">DC</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-crypto">코인</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-ipo">공모주</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-split-plan">종목별 투자계획</a></li>
@@ -470,6 +471,21 @@
   </div>
 
   <!-- 코인 탭 -->
+  <!-- DC(퇴직연금) 탭: 계좌 유형이 'DC'인 계좌만 모아 본다. 거래·예수금은 기존 계좌 기능을 그대로 쓴다 -->
+  <div class="tab-pane fade" id="tab-dc">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+      <div class="small text-muted">
+        <i class="bi bi-info-circle me-1"></i>DC 계좌는 <b>종목코드가 있는 종목만</b> 거래할 수 있습니다.
+        평가액은 연금 화면의 퇴직연금(DC)으로 자동 연동되고, 위 월간 총손익에서는 제외됩니다.
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="openDcAccountModal()"><i class="bi bi-plus-lg me-1"></i>DC 계좌 등록</button>
+    </div>
+    <div id="dcEmpty" class="text-center text-muted py-4" style="display:none">
+      등록된 DC 계좌가 없습니다. [DC 계좌 등록]으로 먼저 계좌를 만들어 주세요.
+    </div>
+    <div id="dcAccounts"></div>
+  </div>
+
   <div class="tab-pane fade" id="tab-crypto">
     <div class="d-flex justify-content-between align-items-center mb-3">
       <div class="text-muted small">
@@ -1222,6 +1238,29 @@
   </div>
 </div>
 
+<!-- DC 계좌 등록 모달 -->
+<div class="modal fade" id="dcAccountModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header"><h6 class="modal-title">DC 계좌 등록</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label small">계좌 이름 <span class="text-danger">*</span></label>
+          <input type="text" class="form-control form-control-sm" id="dcName" placeholder="예: 회사 DC"></div>
+        <div class="mb-2"><label class="form-label small">금융사</label>
+          <input type="text" class="form-control form-control-sm" id="dcBroker" placeholder="예: OO증권"></div>
+        <div class="mb-2"><label class="form-label small">메모</label>
+          <input type="text" class="form-control form-control-sm" id="dcMemo"></div>
+        <div class="small text-muted">등록 후 예수금은 [잔액설정]/[입금]으로, 종목은 [종목 매매 입력]으로 넣습니다.</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">취소</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveDcAccount()">등록</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 예수금 잔액 직접 설정 모달 -->
 <div class="modal fade" id="balanceModal" tabindex="-1">
   <div class="modal-dialog modal-dialog-centered">
@@ -1557,6 +1596,7 @@ async function refreshAccountBar() {
 }
 
 function renderAccountBar() {
+  renderDcTab();   // DC 탭도 같은 계좌·요약 데이터로 다시 그린다
   const rows = accountSummary?.accounts || [];
   const byId = new Map(rows.map(r => [String(r.id), r]));
   const chip = (val, label) => {
@@ -2072,6 +2112,92 @@ async function moveAccount(id, delta) {
 function openAccountModal() {
   accountGrid.load();
   bootstrap.Modal.getOrCreateInstance(document.getElementById('accountModal')).show();
+}
+
+// ── DC 탭: 계좌 유형 'DC' 계좌만 모아 평가액·손익·예수금·보유 종목을 보여준다 ──
+function _esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+function openDcAccountModal() {
+  ['dcName', 'dcBroker', 'dcMemo'].forEach(id => document.getElementById(id).value = '');
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('dcAccountModal')).show();
+}
+
+async function saveDcAccount() {
+  const name = document.getElementById('dcName').value.trim();
+  if (!name) { alert('계좌 이름을 입력해 주세요.'); return; }
+  const body = { name, broker: document.getElementById('dcBroker').value.trim() || null,
+                 memo: document.getElementById('dcMemo').value.trim() || null, acct_type: 'DC' };
+  const res = await fetchJSON('/api/invest-accounts',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res === null) { alert(fetchJSON.lastError || '등록하지 못했습니다.'); return; }
+  _afterSaveSuccess('dcAccountModal', refreshAccountBar);
+}
+
+/** DC 계좌의 종목 매매는 기존 주식·ETF 탭에서 입력한다 (그 계좌를 선택한 상태로 이동) */
+async function goDcTrade(id) {
+  bootstrap.Tab.getOrCreateInstance(document.querySelector('a[href="#tab-stocks"]')).show();
+  if (currentAccount !== String(id)) await selectAccount(String(id));
+  document.getElementById('tab-stocks').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function renderDcTab() {
+  const wrap = document.getElementById('dcAccounts');
+  if (!wrap) return;
+  const dcIds = new Set(allAccounts.filter(a => a.acct_type === 'DC').map(a => a.id));
+  const sumById = new Map((accountSummary?.accounts || []).map(r => [r.id, r]));
+  const accts = allAccounts.filter(a => dcIds.has(a.id)).map(a => sumById.get(a.id) || {
+    id: a.id, name: a.name, is_active: !!a.is_active, eval_amount: 0, cost_amount: 0, unrealized_pnl: 0,
+    realized_pnl: 0, total_pnl: 0, return_rate: 0, cash_krw: 0, cash_usd: 0 });
+  document.getElementById('dcEmpty').style.display = accts.length ? 'none' : '';
+  if (!accts.length) { wrap.innerHTML = ''; return; }
+
+  // 계좌별 보유 종목 (주식 + ETF, 그 계좌 기준 수량·평단)
+  const holdings = await Promise.all(accts.map(async a => {
+    const [s, e] = await Promise.all([fetchJSON(`/api/stocks?account_id=${a.id}`), fetchJSON(`/api/etf?account_id=${a.id}`)]);
+    return [...(s || []).map(r => ({ ...r, _k: '주식' })), ...(e || []).map(r => ({ ...r, _k: 'ETF' }))]
+      .filter(r => (r.quantity || 0) > 0);
+  }));
+
+  let tEval = 0, tCost = 0, tReal = 0, tKrw = 0, tUsd = 0;
+  const cards = accts.map((a, i) => {
+    tEval += a.eval_amount; tCost += a.cost_amount; tReal += a.realized_pnl; tKrw += a.cash_krw || 0; tUsd += a.cash_usd || 0;
+    const rows = holdings[i].map(r => {
+      const k = v => toKrw(v || 0, r.ticker);
+      return `<tr><td><span class="badge bg-secondary-subtle text-secondary-emphasis">${r._k}</span> ${_esc(r.name)}</td>
+        <td>${_esc(r.ticker || '')}</td>
+        <td class="text-end">${fmtQtyVal(r.quantity)}</td>
+        <td class="text-end">${fmtAvgVal(r.avg_price, r.ticker)}</td>
+        <td class="text-end">${isForeign(r.ticker) ? fmtUsd(r.current_price) : fmt(r.current_price)}</td>
+        <td class="text-end">${fmt(Math.round(k(r.eval_amount)))}원</td>
+        <td class="text-end">${pnlHtml(k(r.unrealized_pnl))}</td>
+        <td class="text-end">${r.return_rate != null ? rateHtml(r.return_rate) : '-'}</td></tr>`;
+    }).join('') || '<tr><td colspan="8" class="text-center text-muted py-2">보유 종목이 없습니다.</td></tr>';
+    return `<div class="card border-0 shadow-sm mb-3"><div class="card-body">
+      <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+        <div class="fw-semibold"><i class="bi bi-bank2 me-1"></i>${_esc(a.name)}${a.is_active ? '' : ' <span class="badge bg-secondary-subtle text-secondary">중지</span>'}</div>
+        <button class="btn btn-outline-primary btn-sm" onclick="goDcTrade(${a.id})"><i class="bi bi-pencil-square me-1"></i>종목 매매 입력</button>
+      </div>
+      <div class="row g-2 mb-2 small">
+        <div class="col-6 col-md-2"><div class="text-muted">평가금액</div><div class="fw-bold">${fmt(a.eval_amount)}원</div></div>
+        <div class="col-6 col-md-2"><div class="text-muted">매입금액</div><div>${fmt(a.cost_amount)}원</div></div>
+        <div class="col-6 col-md-2"><div class="text-muted">평가손익</div><div>${pnlHtml(a.unrealized_pnl)} ${rateHtml(a.cost_amount ? a.return_rate : null)}</div></div>
+        <div class="col-6 col-md-2"><div class="text-muted">실현손익(${_pnlYear || '누적'})</div><div>${pnlHtml(a.realized_pnl)}</div></div>
+        <div class="col-12 col-md-4"><div class="text-muted">예수금</div>${accountCashCellHtml(a).replace('justify-content-end', 'justify-content-start')}</div>
+      </div>
+      <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead class="table-light"><tr><th>종목</th><th>종목코드</th><th class="text-end">수량</th><th class="text-end">평균단가</th>
+          <th class="text-end">현재가</th><th class="text-end">평가액</th><th class="text-end">평가손익</th><th class="text-end">수익률</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+    </div></div>`;
+  });
+  const tUnr = tEval - tCost;
+  const total = accts.length > 1 ? `<div class="card border-0 bg-light mb-3"><div class="card-body py-2 small d-flex flex-wrap gap-4">
+      <div><span class="text-muted">DC 합계 평가금액</span> <b>${fmt(tEval)}원</b></div>
+      <div><span class="text-muted">평가손익</span> ${pnlHtml(tUnr)} ${rateHtml(tCost ? Math.round(tUnr / tCost * 10000) / 100 : null)}</div>
+      <div><span class="text-muted">실현손익</span> ${pnlHtml(tReal)}</div>
+      <div><span class="text-muted">예수금</span> ${cashCellHtml(tKrw, Math.round(tUsd * 10000) / 10000).replace('<br>', ' · ')}</div>
+    </div></div>` : '';
+  wrap.innerHTML = total + cards.join('');
 }
 refreshAccountBar();
 
