@@ -2174,8 +2174,16 @@ async function renderDcTab() {
   accts.forEach((a, i) => { dcTxCache[a.id] = perAcct[i].txs; });
 
   let tEval = 0, tCost = 0, tReal = 0, tKrw = 0, tUsd = 0;
+  const pieById = {};   // 계좌 id → 원 그래프 조각 [{name, val, cash}]
   const cards = accts.map((a, i) => {
     tEval += a.eval_amount; tCost += a.cost_amount; tReal += a.realized_pnl; tKrw += a.cash_krw || 0; tUsd += a.cash_usd || 0;
+    // 원 그래프용 조각: 보유 종목 평가액(원화 환산) + 예수금(원화 환산)
+    const _slices = holdings[i]
+      .map(r => ({ name: r.name, val: Math.round(toKrw(r.eval_amount || 0, r.ticker)) }))
+      .filter(x => x.val > 0);
+    const _cashKrw = Math.round((a.cash_krw || 0) + (a.cash_usd || 0) * usdKrw);
+    if (_cashKrw > 0) _slices.push({ name: '예수금(현금)', val: _cashKrw, cash: true });
+    pieById[a.id] = _slices;
     const rows = holdings[i].map(r => {
       const k = v => toKrw(v || 0, r.ticker);
       return `<tr><td><span class="badge bg-secondary-subtle text-secondary-emphasis">${r._k}</span> ${_esc(r.name)}</td>
@@ -2200,6 +2208,7 @@ async function renderDcTab() {
         <div class="col-6 col-md-2"><div class="text-muted">실현손익(${_pnlYear || '누적'})</div><div>${pnlHtml(a.realized_pnl)}</div></div>
         <div class="col-12 col-md-4"><div class="text-muted">예수금</div>${accountCashCellHtml(a).replace('justify-content-end', 'justify-content-start')}</div>
       </div>
+      ${_slices.length ? `<div class="mb-2" style="max-width:560px;height:230px"><canvas id="dcPie-${a.id}"></canvas></div>` : ''}
       <div class="table-responsive"><table class="table table-sm align-middle mb-0">
         <thead class="table-light"><tr><th>종목</th><th>종목코드</th><th class="text-end">수량</th><th class="text-end">평균단가</th>
           <th class="text-end">현재가</th><th class="text-end">평가액</th><th class="text-end">평가손익</th><th class="text-end">수익률</th><th class="text-end">내역</th></tr></thead>
@@ -2236,6 +2245,40 @@ async function renderDcTab() {
       <div><span class="text-muted">예수금</span> ${cashCellHtml(tKrw, Math.round(tUsd * 10000) / 10000).replace('<br>', ' · ')}</div>
     </div></div>` : '';
   wrap.innerHTML = total + cards.join('');
+  // 원 그래프(도넛) 그리기: 계좌별 보유 종목 + 예수금 비중 (범례에 % 표시, 말풍선에 금액·%)
+  Object.values(dcPieCharts).forEach(c => { try { c.destroy(); } catch (e) {} });
+  Object.keys(dcPieCharts).forEach(k => delete dcPieCharts[k]);
+  accts.forEach(a => {
+    const slices = pieById[a.id] || [];
+    const cv = document.getElementById(`dcPie-${a.id}`);
+    if (!cv || !slices.length) return;
+    dcPieCharts[a.id] = new Chart(cv.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels: slices.map(x => x.name),
+        datasets: [{ data: slices.map(x => x.val),
+          backgroundColor: slices.map((x, j) => x.cash ? '#6b7280' : DC_PIE_COLORS[j % DC_PIE_COLORS.length]),
+          borderWidth: 2, borderColor: '#fff' }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: '55%',
+        plugins: {
+          legend: { position: 'right', labels: { boxWidth: 12, padding: 8, font: { size: 11 },
+            generateLabels(chart) {
+              const ds = chart.data.datasets[0];
+              const tot = ds.data.reduce((s, v) => s + v, 0) || 1;
+              return chart.data.labels.map((label, i) => ({
+                text: `${label} ${(ds.data[i] / tot * 100).toFixed(1)}%`,
+                fillStyle: ds.backgroundColor[i], hidden: false, datasetIndex: 0, index: i }));
+            } } },
+          tooltip: { callbacks: { label(ctx) {
+            const tot = ctx.dataset.data.reduce((s, v) => s + v, 0) || 1;
+            return ` ${fmt(Math.round(ctx.parsed))}원 (${(ctx.parsed / tot * 100).toFixed(1)}%)`;
+          } } }
+        }
+      }
+    });
+  });
   accts.forEach(a => renderDcTxRows(a.id));
 }
 refreshAccountBar();
@@ -2244,6 +2287,8 @@ refreshAccountBar();
 // 거래 API(/api/stock-tx, /api/etf-tx)는 기존 주식·ETF 탭과 같은 것을 쓴다. 종목 선택값은
 // 's3'(주식 id 3) / 'e7'(ETF id 7) 형태이며 저장 직전에 stock_id / etf_id 로 푼다.
 let dcTxCache = {};   // 계좌 id → 그 계좌 거래내역 (최신순)
+const dcPieCharts = {};  // 계좌 id → DC 원 그래프(도넛) Chart 인스턴스
+const DC_PIE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#f97316', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16', '#ef4444', '#6366f1', '#14b8a6', '#eab308'];
 let dcTxFilter = {};  // 계좌 id → 종목 필터 값 (''이면 전체 종목)
 
 /** DC 거래 입력 폼의 종목 선택지: 종목코드가 있는 종목만 (DC 계좌는 종목코드 없는 종목 거래 불가) */
