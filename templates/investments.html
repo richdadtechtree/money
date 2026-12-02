@@ -58,7 +58,7 @@
       <div class="small text-muted mt-2">
         월간 총손익 = 실현손익 + 평가손익 변동. 월말 평가금액(일별 스냅샷)에서 그 달 순매수금액을 뺀 값이라
         단기/장기·리밸런싱 매매와 무관합니다. 스냅샷이 없는 달은 건너뛰고 다음 달에 합산됩니다.
-        <b>연금저축 계좌는 제외</b>하고 계산합니다(연금 자산으로 따로 집계되고 스냅샷도 제외 기준이라 기준을 맞춤).
+        <b>연금저축·DC 계좌는 제외</b>하고 계산합니다(연금 자산으로 따로 집계되고 스냅샷도 제외 기준이라 기준을 맞춤).
       </div>
     </div>
   </div>
@@ -2031,7 +2031,7 @@ const accountGrid = new GridTable({
     { key: 'name',      type: 'text' },
     { key: 'broker',    type: 'text' },
     { key: 'acct_type', type: 'select',
-      options: ['일반', 'ISA', '연금저축', 'IRP', '해외주식', '기타'] },
+      options: ['일반', 'ISA', '연금저축', 'DC', 'IRP', '해외주식', '기타'] },
     { key: 'is_active', type: 'select',
       options: [{ value: '1', label: '사용' }, { value: '0', label: '중지' }],
       render: v => String(v) === '1'

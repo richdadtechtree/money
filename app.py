@@ -1949,6 +1949,9 @@ def api_stocks_detail(rid):
     if request.method == 'PUT':
         data = request.json or {}
         cur = db.cursor()
+        if not str(data.get('ticker') or '').strip() and _has_dc_tx(cur, 'stock_tx', 'stock_id', rid):
+            cur.close(); db.close()
+            return jsonify({'error': 'DC 계좌에 거래가 있는 종목은 종목코드를 비울 수 없습니다.'}), 400
         ov_clause, ov_params = _override_set_clause(data, 'stock_tx', 'stock_id', rid)
         cur.execute(
         "UPDATE stocks SET name=%s, ticker=%s, current_price=%s, dividend=%s, memo=%s, category=%s"
@@ -2030,6 +2033,24 @@ def _parse_tx_account(cur, data, require_account=True):
     if is_opening and data.get('tx_type') not in ('buy', '매수'):
         return None, False, '기초 보유는 매수 거래로만 입력할 수 있습니다.'
     return account_id, is_opening, None
+
+
+_DC_TICKER_MSG = 'DC 계좌에는 종목코드가 있는 종목만 입력할 수 있습니다. 종목에 종목코드를 먼저 입력해 주세요.'
+
+
+def _dc_ticker_error(cur, account_id, ticker):
+    """DC 계좌 거래인데 종목코드가 없으면 오류 문구, 아니면 None."""
+    if account_id is None or str(ticker or '').strip():
+        return None
+    cur.execute("SELECT 1 FROM invest_accounts WHERE id=%s AND acct_type='DC'", (account_id,))
+    return _DC_TICKER_MSG if cur.fetchone() else None
+
+
+def _has_dc_tx(cur, tx_table, col, item_id):
+    """이 종목에 DC 계좌 거래가 있는가 (tx_table·col 은 코드 안의 고정값만 넘긴다)."""
+    cur.execute(f"SELECT 1 FROM {tx_table} t JOIN invest_accounts a ON a.id = t.account_id "
+                f"WHERE t.{col}=%s AND a.acct_type='DC' LIMIT 1", (item_id,))
+    return bool(cur.fetchone())
 
 
 def _resolve_settle(ticker, data, is_opening):
@@ -2218,6 +2239,16 @@ def api_invest_accounts_detail(aid):
         if not name:
             cur.close(); db.close()
             return jsonify({'error': '계좌 이름을 입력해 주세요.'}), 400
+        if data.get('acct_type') == 'DC':
+            cur.execute("""SELECT 1 FROM stock_tx t JOIN stocks m ON m.id = t.stock_id
+                            WHERE t.account_id=%s AND TRIM(COALESCE(m.ticker,''))=''
+                           UNION ALL
+                           SELECT 1 FROM etf_tx t JOIN etf m ON m.id = t.etf_id
+                            WHERE t.account_id=%s AND TRIM(COALESCE(m.ticker,''))=''
+                           LIMIT 1""", (aid, aid))
+            if cur.fetchone():
+                cur.close(); db.close()
+                return jsonify({'error': '종목코드가 없는 종목의 거래가 있어 DC로 바꿀 수 없습니다. 종목코드를 먼저 입력해 주세요.'}), 400
         cur.execute(
             "UPDATE invest_accounts SET name=%s, broker=%s, acct_type=%s, is_active=%s, memo=%s WHERE id=%s",
             (name, data.get('broker'), data.get('acct_type') or '일반',
@@ -3215,6 +3246,7 @@ def api_stock_tx():
             return jsonify({'error': f'보유 수량({held:g})보다 많은 수량을 매도할 수 없습니다.' + (' (선택한 계좌 기준)' if _raw_account_id(data) is not None else '')}), 400
 
     account_id, is_opening, err = _parse_tx_account(cur, data)
+    err = err or _dc_ticker_error(cur, account_id, ticker)
     if err:
         cur.close(); db.close()
         return jsonify({'error': err}), 400
@@ -3272,6 +3304,7 @@ def api_stock_tx_detail(rid):
                 return jsonify({'error': f'보유 수량({held:g})보다 많은 수량을 매도할 수 없습니다.' + (' (선택한 계좌 기준)' if _raw_account_id(data) is not None else '')}), 400
 
         account_id, is_opening, err = _parse_tx_account(cur, data)
+        err = err or _dc_ticker_error(cur, account_id, ticker)
         if err:
             cur.close(); db.close()
             return jsonify({'error': err}), 400
@@ -3415,6 +3448,9 @@ def api_etf_detail(rid):
     if request.method == 'PUT':
         data = request.json or {}
         cur = db.cursor()
+        if not str(data.get('ticker') or '').strip() and _has_dc_tx(cur, 'etf_tx', 'etf_id', rid):
+            cur.close(); db.close()
+            return jsonify({'error': 'DC 계좌에 거래가 있는 종목은 종목코드를 비울 수 없습니다.'}), 400
         ov_clause, ov_params = _override_set_clause(data, 'etf_tx', 'etf_id', rid)
         cur.execute(
         "UPDATE etf SET name=%s, ticker=%s, current_price=%s, etf_type=%s, category=%s, memo=%s"
@@ -3480,6 +3516,7 @@ def api_etf_tx():
             return jsonify({'error': f'보유 수량({held:g})보다 많은 수량을 매도할 수 없습니다.' + (' (선택한 계좌 기준)' if _raw_account_id(data) is not None else '')}), 400
 
     account_id, is_opening, err = _parse_tx_account(cur, data)
+    err = err or _dc_ticker_error(cur, account_id, ticker)
     if err:
         cur.close(); db.close()
         return jsonify({'error': err}), 400
@@ -3549,6 +3586,7 @@ def api_etf_tx_detail(rid):
             return jsonify({'error': f'보유 수량({held:g})보다 많은 수량을 매도할 수 없습니다.' + (' (선택한 계좌 기준)' if _raw_account_id(data) is not None else '')}), 400
 
     account_id, is_opening, err = _parse_tx_account(cur, data)
+    err = err or _dc_ticker_error(cur, account_id, ticker)
     if err:
         cur.close(); db.close()
         return jsonify({'error': err}), 400
@@ -5768,7 +5806,9 @@ def _fetch_etf_rows(db, exclude_pension=False):
     return rows
 
 # 투자관리 계좌 유형 중 연금(pension) 메뉴로 연동되는 유형. IRP 등을 추가하려면 여기에 넣는다.
-PENSION_LINK_TYPES = ('연금저축',)
+PENSION_LINK_TYPES = ('연금저축', 'DC')
+# 계좌 유형 → 연금 화면에 표시할 연금 유형
+_PENSION_TYPE_BY_ACCT = {'연금저축': '연금저축펀드', 'DC': '퇴직연금(DC)'}
 # 연금 연동 계좌의 거래를 주식/ETF 합계에서 빼는 JOIN 조건
 _PENSION_TX_FILTER = ("AND (t.account_id IS NULL OR t.account_id NOT IN (SELECT id FROM invest_accounts WHERE acct_type IN ("
                       + ",".join("'%s'" % t for t in PENSION_LINK_TYPES) + ")))")
@@ -5783,7 +5823,7 @@ def _sync_pension_accounts(db):
         ex_rate = get_current_exchange_rate()
         pos = _compute_account_positions(db, ex_rate)
         cur = db.cursor()
-        cur.execute("SELECT id, name, broker FROM invest_accounts WHERE acct_type = ANY(%s)", (list(PENSION_LINK_TYPES),))
+        cur.execute("SELECT id, name, broker, acct_type FROM invest_accounts WHERE acct_type = ANY(%s)", (list(PENSION_LINK_TYPES),))
         accts = cur.fetchall()
         cur.execute("SELECT id, account_id FROM pension WHERE account_id IS NOT NULL")
         existing = {r['account_id']: r['id'] for r in cur.fetchall()}
@@ -5794,13 +5834,13 @@ def _sync_pension_accounts(db):
             rate = round((p['eval'] - cost) / cost * 100, 2) if cost > 0 else 0
             keep.add(a['id'])
             if a['id'] in existing:
-                cur.execute("UPDATE pension SET pension_type='연금저축펀드', name=%s, institution=%s, accumulated=%s, "
+                cur.execute("UPDATE pension SET pension_type=%s, name=%s, institution=%s, accumulated=%s, "
                             "return_rate=%s, entry_type='account' WHERE id=%s",
-                            (a['name'], a['broker'], ev, rate, existing[a['id']]))
+                            (_PENSION_TYPE_BY_ACCT[a['acct_type']], a['name'], a['broker'], ev, rate, existing[a['id']]))
             else:
                 cur.execute("INSERT INTO pension (pension_type, name, institution, monthly_payment, accumulated, return_rate, memo, entry_type, account_id) "
-                            "VALUES ('연금저축펀드', %s, %s, 0, %s, %s, '투자관리 계좌 연동 (수정 불가)', 'account', %s)",
-                            (a['name'], a['broker'], ev, rate, a['id']))
+                            "VALUES (%s, %s, %s, 0, %s, %s, '투자관리 계좌 연동 (수정 불가)', 'account', %s)",
+                            (_PENSION_TYPE_BY_ACCT[a['acct_type']], a['name'], a['broker'], ev, rate, a['id']))
         for acc_id, row_id in existing.items():
             if acc_id not in keep:
                 cur.execute("DELETE FROM pension WHERE id=%s", (row_id,))
@@ -6669,7 +6709,7 @@ def api_pension_detail(rid):
     cur.close()
     if row and row['account_id'] is not None:
         db.close()
-        return jsonify({'error': '투자관리 연금저축 계좌와 자동 연동된 행입니다. 투자관리 메뉴에서 수정하세요.'}), 400
+        return jsonify({'error': '투자관리 계좌와 자동 연동된 행입니다. 투자관리 메뉴에서 수정하세요.'}), 400
     if request.method == 'PUT':
         data = request.json
         if data.get('pension_type') == '연금저축펀드':
