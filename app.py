@@ -4750,8 +4750,9 @@ def api_split_buy_plan_linked_tx_delete(pid, source, tx_id):
 import time
 
 def _is_krx_ticker(ticker: str) -> bool:
-    """6자리 숫자면 국내 KRX 종목으로 판단"""
-    return bool(re.match(r'^\d{6}$', ticker))
+    """KRX 종목으로 판단: 앞 4자리 숫자 + 뒤 2자리 숫자/영문 (6자리).
+    신규 ETF 코드(0085P0, 0064K0 등 영문 포함)도 국내 종목이다."""
+    return bool(re.match(r'^[0-9]{4}[0-9A-Z]{2}$', (ticker or '').upper()))
 
 
 def _fetch_price_and_52w_high(ticker: str) -> tuple:
@@ -5501,7 +5502,7 @@ def get_current_exchange_rate():
     return _exchange_rate_cache['rate']
 
 def is_foreign_ticker(ticker):
-    return bool(ticker) and not bool(re.match(r'^\d{6}$', str(ticker)))
+    return bool(ticker) and not _is_krx_ticker(str(ticker))
 
 # crypto.buy_date 는 DATE 가 아니라 TEXT 컬럼이라 빈 문자열이나 형식이 다른 값이
 # 섞일 수 있다. CASE 로 'YYYY-MM-DD' 형식을 먼저 확인한 뒤에만 날짜로 변환해,
@@ -11064,7 +11065,7 @@ def api_assets_detailed():
                 continue
             val = float(r['current_price'] or 0) * qty
             ticker = str(r['ticker'] or '')
-            is_foreign = ticker and not re.match(r'^[0-9]{6}$', ticker)
+            is_foreign = is_foreign_ticker(ticker)
             if is_foreign: val *= ex_rate
             stocks.append({'name': r['name'] or '이름없음', 'val': round(val)})
 
@@ -11088,7 +11089,7 @@ def api_assets_detailed():
                 continue
             val = float(r['current_price'] or 0) * qty
             ticker = str(r['ticker'] or '')
-            is_foreign = ticker and not re.match(r'^[0-9]{6}$', ticker)
+            is_foreign = is_foreign_ticker(ticker)
             if is_foreign: val *= ex_rate
             etfs.append({'name': r['name'] or '이름없음', 'val': round(val)})
 

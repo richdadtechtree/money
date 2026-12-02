@@ -1392,7 +1392,7 @@ async function _updateCombinedTotal() {
 }
 
 function isForeign(ticker) {
-  return !!ticker && !/^\d{6}$/.test(ticker);
+  return !!ticker && !/^\d{4}[0-9A-Za-z]{2}$/.test(ticker);
 }
 
 function fmtUsd(v) {
