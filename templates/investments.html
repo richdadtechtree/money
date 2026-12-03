@@ -2264,12 +2264,18 @@ async function renderDcTab() {
         responsive: true, maintainAspectRatio: false, cutout: '55%',
         plugins: {
           legend: { position: 'right', labels: { boxWidth: 12, padding: 8, font: { size: 11 },
+            // 다크 모드 글씨색: Chart.js는 generateLabels가 돌려준 항목의 fontColor로 범례
+            // 글씨를 그려서, 색을 안 주면 검은 글씨가 그대로 나와 다크 모드에서 안 보인다.
+            // 다크 모드를 켜고 끌 때마다 applyDarkMode가 chart.update()를 불러 범례를
+            // 다시 만들기 때문에, 그때의 body 클래스로 색을 정하면 토글에도 따라간다.
+            color: document.body.classList.contains('dark-mode') ? '#FFFFFF' : '#333333',
             generateLabels(chart) {
               const ds = chart.data.datasets[0];
               const tot = ds.data.reduce((s, v) => s + v, 0) || 1;
+              const fontColor = document.body.classList.contains('dark-mode') ? '#FFFFFF' : '#333333';
               return chart.data.labels.map((label, i) => ({
                 text: `${label} ${(ds.data[i] / tot * 100).toFixed(1)}%`,
-                fillStyle: ds.backgroundColor[i], hidden: false, datasetIndex: 0, index: i }));
+                fillStyle: ds.backgroundColor[i], fontColor, hidden: false, datasetIndex: 0, index: i }));
             } } },
           tooltip: { callbacks: { label(ctx) {
             const tot = ctx.dataset.data.reduce((s, v) => s + v, 0) || 1;
