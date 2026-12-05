@@ -550,6 +550,18 @@ def init_db():
             created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS crypto_buy (
+            id          SERIAL PRIMARY KEY,
+            buy_date    DATE NOT NULL,
+            name        TEXT NOT NULL,
+            symbol      TEXT,
+            exchange    TEXT,
+            buy_price   REAL DEFAULT 0,
+            quantity    REAL DEFAULT 0,
+            memo        TEXT,
+            created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE TABLE IF NOT EXISTS real_estate_payments (
             id              SERIAL PRIMARY KEY,
             real_estate_id  INTEGER REFERENCES real_estate(id) ON DELETE CASCADE,

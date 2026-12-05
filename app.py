@@ -3731,6 +3731,67 @@ def api_crypto_sell_detail(rid):
     return jsonify({'ok': True})
 
 
+# ── API: 코인 매수기록 ───────────────────────────────────────
+def _ensure_crypto_buy_table(db):
+    cur = db.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS crypto_buy (
+            id SERIAL PRIMARY KEY, buy_date DATE NOT NULL,
+            name TEXT NOT NULL, symbol TEXT, exchange TEXT,
+            buy_price REAL DEFAULT 0, quantity REAL DEFAULT 0,
+            memo TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.commit()
+    cur.close()
+
+@app.route('/api/crypto-buy', methods=['GET', 'POST'])
+def api_crypto_buy():
+    db = get_db()
+    _ensure_crypto_buy_table(db)
+    if request.method == 'GET':
+        cur = db.cursor()
+        cur.execute("SELECT * FROM crypto_buy ORDER BY buy_date DESC, id DESC")
+        rows = rows_to_list(cur.fetchall())
+        cur.close()
+        db.close()
+        return jsonify(rows)
+    data = request.json
+    cur = db.cursor()
+    cur.execute(
+        "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (data.get('buy_date'), data.get('name'), data.get('symbol'), data.get('exchange'),
+         data.get('buy_price', 0), data.get('quantity', 0), data.get('memo'))
+    )
+    cur.close()
+    db.commit()
+    db.close()
+    return jsonify({'ok': True}), 201
+
+@app.route('/api/crypto-buy/<int:rid>', methods=['PUT', 'DELETE'])
+def api_crypto_buy_detail(rid):
+    db = get_db()
+    _ensure_crypto_buy_table(db)
+    if request.method == 'PUT':
+        data = request.json
+        cur = db.cursor()
+        cur.execute(
+            "UPDATE crypto_buy SET buy_date=%s, name=%s, symbol=%s, exchange=%s, buy_price=%s, quantity=%s, memo=%s WHERE id=%s",
+            (data.get('buy_date'), data.get('name'), data.get('symbol'), data.get('exchange'),
+             data.get('buy_price', 0), data.get('quantity', 0), data.get('memo'), rid)
+        )
+        cur.close()
+        db.commit()
+        db.close()
+        return jsonify({'ok': True})
+    cur = db.cursor()
+    cur.execute("DELETE FROM crypto_buy WHERE id = %s", (rid,))
+    cur.close()
+    db.commit()
+    db.close()
+    return jsonify({'ok': True})
+
+
 # ── API: 공모주 ──────────────────────────────────────────────
 @cache.cached(timeout=180)
 def _get_ipo_cached():
