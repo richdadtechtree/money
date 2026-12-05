@@ -193,16 +193,26 @@ def _scheduled_price_update():
     except Exception as e:
         print(f"[scheduler] 가격 업데이트 실패: {e}")
 
+def _scheduled_crypto_auto_buy():
+    """매일 09:05 KST — 코인 매일 자동 매수 1건 기록(09:00 가격 업데이트 직후)"""
+    try:
+        with app.app_context():
+            res = _run_crypto_auto_buy()
+            print(f"[scheduler] 코인 자동 매수: {res}")
+    except Exception as e:
+        print(f"[scheduler] 코인 자동 매수 실패: {e}")
+
 if HAS_SCHEDULER:
     _scheduler = BackgroundScheduler(timezone='Asia/Seoul')
     _scheduler.add_job(_scheduled_snapshot, CronTrigger(hour=23, minute=59, second=30))
     _scheduler.add_job(_scheduled_year_end_snapshot, CronTrigger(month=12, day=31, hour=23, minute=58, second=0))
     _scheduler.add_job(_scheduled_recurring_generate, CronTrigger(hour=0, minute=10, second=0))
     _scheduler.add_job(_scheduled_price_update, CronTrigger(hour=9, minute=0, second=0))
+    _scheduler.add_job(_scheduled_crypto_auto_buy, CronTrigger(hour=9, minute=5, second=0))
     _scheduler.add_job(_scheduled_price_update, CronTrigger(hour=16, minute=0, second=0))
     _scheduler.add_job(_keep_alive, IntervalTrigger(minutes=10))
     _scheduler.start()
-    print("[scheduler] 시작: 매일 09:00/16:00 가격 업데이트 + 23:59:30 스냅샷 + 10분 keep-alive")
+    print("[scheduler] 시작: 매일 09:00/16:00 가격 업데이트 + 09:05 코인 자동 매수 + 23:59:30 스냅샷 + 10분 keep-alive")
 
 def _clear_summary_cache():
     """수입/지출/자산 데이터 변경 시 모든 캐시 삭제"""
@@ -3790,6 +3800,92 @@ def api_crypto_buy_detail(rid):
     db.commit()
     db.close()
     return jsonify({'ok': True})
+
+
+# ── 코인 매일 자동 매수 ──────────────────────────────────────────
+AUTO_BUY_MEMO = '매일 자동 매수'
+AUTO_BUY_SETTINGS_KEY = 'crypto_auto_buy'
+
+def _get_crypto_auto_buy_settings(db):
+    """매일 자동 매수 설정. 기본값: 비트코인(BTC) 업비트, 매일 1만원, 켜짐."""
+    defaults = {'enabled': True, 'name': '비트코인', 'symbol': 'BTC',
+                'exchange': '업비트', 'amount': 10000}
+    try:
+        cur = db.cursor()
+        cur.execute("SELECT value FROM app_settings WHERE key=%s", (AUTO_BUY_SETTINGS_KEY,))
+        row = cur.fetchone()
+        cur.close()
+        if row and row['value']:
+            import json as _json
+            saved = _json.loads(row['value'])
+            if isinstance(saved, dict):
+                defaults.update(saved)
+    except Exception as e:
+        print(f"[auto-buy] 설정 읽기 실패, 기본값 사용: {e}")
+    return defaults
+
+def _run_crypto_auto_buy(force=False):
+    """오늘자 자동 매수 1건을 매수 기록에 남기고 보유 수량·평단가를 갱신한다.
+    이미 오늘 자동 기록이 있으면 건너뛴다(중복 방지).
+    실제 거래소에서 사는 게 아니라 앱 기록만 남긴다."""
+    db = get_db()
+    try:
+        _ensure_crypto_buy_table(db)
+        cfg = _get_crypto_auto_buy_settings(db)
+        if not cfg.get('enabled') and not force:
+            return {'ok': False, 'skipped': 'disabled'}
+        symbol = (cfg.get('symbol') or 'BTC').upper()
+        name = cfg.get('name') or symbol
+        exchange = cfg.get('exchange') or '업비트'
+        amount = float(cfg.get('amount') or 10000)
+        today = _today_kst()
+        cur = db.cursor()
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM crypto_buy WHERE buy_date=%s AND symbol=%s AND memo=%s",
+            (today, symbol, AUTO_BUY_MEMO))
+        if ((cur.fetchone() or {}).get('n', 0) > 0) and not force:
+            cur.close()
+            return {'ok': False, 'skipped': 'already_recorded', 'date': str(today)}
+        prices = _fetch_crypto_prices([symbol])
+        price = prices.get(symbol)
+        if not price:
+            cur.close()
+            return {'ok': False, 'skipped': 'price_fetch_failed'}
+        qty = amount / price
+        cur.execute(
+            "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (today, name, symbol, exchange, price, qty, AUTO_BUY_MEMO))
+        # 보유 수량·평단가 갱신 (없으면 새로 만듦)
+        cur.execute("SELECT id, buy_price, quantity FROM crypto WHERE symbol=%s AND exchange=%s ORDER BY id LIMIT 1",
+                    (symbol, exchange))
+        row = cur.fetchone()
+        if row:
+            old_qty = float(row['quantity'] or 0)
+            old_avg = float(row['buy_price'] or 0)
+            new_qty = old_qty + qty
+            new_avg = (old_qty * old_avg + amount) / new_qty if new_qty else price
+            cur.execute("UPDATE crypto SET buy_price=%s, quantity=%s, current_price=%s WHERE id=%s",
+                        (new_avg, new_qty, price, row['id']))
+        else:
+            cur.execute(
+                "INSERT INTO crypto (name, symbol, exchange, buy_date, buy_price, quantity, current_price, memo) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (name, symbol, exchange, str(today), price, qty, price, AUTO_BUY_MEMO))
+        cur.close()
+        db.commit()
+        _clear_summary_cache()
+        return {'ok': True, 'date': str(today), 'name': name, 'symbol': symbol,
+                'price': price, 'quantity': qty, 'amount': amount}
+    finally:
+        db.close()
+
+@app.route('/api/crypto-auto-buy/run', methods=['POST'])
+def api_crypto_auto_buy_run():
+    """오늘 자동 매수를 지금 바로 1건 기록한다. 이미 오늘 기록이 있으면 건너뛴다."""
+    try:
+        res = _run_crypto_auto_buy()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    return jsonify(res)
 
 
 # ── API: 공모주 ──────────────────────────────────────────────

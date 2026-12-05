@@ -517,6 +517,23 @@
       </div>
     </div>
 
+    <!-- 코인 매일 자동 매수 -->
+    <div class="card border-0 shadow-sm mb-4">
+      <div class="card-body py-2 d-flex flex-wrap align-items-center gap-3">
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" id="autoBuyEnabled">
+          <label class="form-check-label fw-semibold" for="autoBuyEnabled">매일 자동 매수</label>
+        </div>
+        <div class="d-flex align-items-center gap-1">
+          <span class="text-muted small">비트코인(BTC) 매일</span>
+          <input type="number" class="form-control form-control-sm" id="autoBuyAmount" style="width:110px" min="1000" step="1000">
+          <span class="text-muted small">원</span>
+        </div>
+        <span class="text-muted small" id="autoBuyStatus"></span>
+        <button class="btn btn-outline-primary btn-sm ms-auto" id="autoBuyNowBtn" onclick="runAutoBuyNow()">오늘 매수 지금 기록</button>
+      </div>
+    </div>
+
     <!-- 코인 매수기록 -->
     <div class="d-flex justify-content-between align-items-center mb-3">
       <div class="fw-semibold"><i class="bi bi-bag-plus me-2 text-primary"></i>매수 기록</div>
@@ -2697,6 +2714,63 @@ const cryptoBuyGrid = new GridTable({
     if (mEl) mEl.textContent = fmt(Math.round(monthly)) + '원';
   },
 });
+
+// ── 코인 매일 자동 매수 ──
+function autoBuyMsg(m) { if (window.showToast) showToast(m); else alert(m); }
+function updateAutoBuyStatus(cfg) {
+  const el = document.getElementById('autoBuyStatus');
+  if (!el) return;
+  el.textContent = cfg.enabled
+    ? `켜짐 · 매일 09:05에 BTC ${fmt(cfg.amount)}원어치를 그때 업비트 가격으로 기록해요. 실제 매수는 직접 하세요.`
+    : '꺼짐 · 매일 자동 기록을 안 해요.';
+}
+async function loadAutoBuySettings() {
+  try {
+    const res = await fetch('/api/settings/crypto_auto_buy');
+    const data = await res.json();
+    const cfg = { enabled: true, amount: 10000 };
+    if (data.value) Object.assign(cfg, JSON.parse(data.value));
+    document.getElementById('autoBuyEnabled').checked = !!cfg.enabled;
+    document.getElementById('autoBuyAmount').value = cfg.amount;
+    updateAutoBuyStatus(cfg);
+  } catch (e) { /* 설정 읽기 실패 시 기본값 유지 */ }
+}
+async function saveAutoBuySettings() {
+  const cfg = {
+    enabled: document.getElementById('autoBuyEnabled').checked,
+    name: '비트코인', symbol: 'BTC', exchange: '업비트',
+    amount: parseInt(document.getElementById('autoBuyAmount').value, 10) || 10000,
+  };
+  await fetch('/api/settings/crypto_auto_buy', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value: JSON.stringify(cfg) }),
+  });
+  updateAutoBuyStatus(cfg);
+}
+async function runAutoBuyNow() {
+  const btn = document.getElementById('autoBuyNowBtn');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/crypto-auto-buy/run', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      autoBuyMsg(`오늘 매수 기록했어요. ${data.name} ${fmt(Math.round(data.price))}원에 ${data.quantity.toFixed(8)}개 (${fmt(data.amount)}원)`);
+      cryptoBuyGrid.load(); cryptoGrid.load();
+    } else if (data.skipped === 'already_recorded') {
+      autoBuyMsg('오늘 매수는 이미 기록돼 있어요.');
+    } else if (data.skipped === 'disabled') {
+      autoBuyMsg('매일 자동 매수가 꺼져 있어요. 스위치를 켜고 다시 눌러주세요.');
+    } else {
+      autoBuyMsg('매수 기록에 실패했어요. 잠시 뒤 다시 눌러주세요.');
+    }
+  } catch (e) {
+    autoBuyMsg('매수 기록에 실패했어요. 잠시 뒤 다시 눌러주세요.');
+  }
+  btn.disabled = false;
+}
+document.getElementById('autoBuyEnabled').addEventListener('change', saveAutoBuySettings);
+document.getElementById('autoBuyAmount').addEventListener('change', saveAutoBuySettings);
+loadAutoBuySettings();
 
 // ── 코인 매도기록 ──
 const cryptoSellGrid = new GridTable({
