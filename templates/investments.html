@@ -536,7 +536,7 @@
 
     <!-- 코인 매수기록 -->
     <div class="d-flex justify-content-between align-items-center mb-3">
-      <div class="fw-semibold"><i class="bi bi-bag-plus me-2 text-primary"></i>매수 기록</div>
+      <div class="fw-semibold"><i class="bi bi-bag-plus me-2 text-primary"></i>매수 기록 <span class="text-muted small fw-normal ms-1">행을 클릭하면 매수가·수량·매수금액을 고칠 수 있어요</span></div>
       <div class="d-flex align-items-center gap-3">
         <div class="text-muted small">당월 매수금액: <strong id="crypto-buy-monthly" class="text-primary">-</strong></div>
         <div class="text-muted small">총 매수금액: <strong id="crypto-buy-total" class="text-primary">-</strong></div>
@@ -2698,16 +2698,44 @@ const cryptoBuyGrid = new GridTable({
     { key: 'exchange',  type: 'text' },
     { key: 'buy_price', type: 'number', align: 'end', step: 0.00000001, render: v => fmt(Math.round(v)) },
     { key: 'quantity',  type: 'number', align: 'end', step: 0.00000001 },
-    { key: '_amount',   type: 'computed', align: 'end',
-      compute: r => `<span class="fw-semibold">${fmt(Math.round((r.buy_price || 0) * (r.quantity || 0)))}원</span>` },
+    { key: 'amount',    type: 'number', align: 'end', render: (v, r) => fmt(Math.round(v || (r.buy_price || 0) * (r.quantity || 0))) },
     { key: 'memo',      type: 'text' },
   ],
   apiUrl: '/api/crypto-buy',
+  // 매수가·수량·매수금액은 amount = price × quantity 로 맞춘다.
+  // 바뀐 값이 매수금액 하나면 수량을 금액/단가로 다시 계산하고,
+  // 단가나 수량이 바뀌면 매수금액을 단가×수량으로 다시 계산한다.
+  prepareData: (id, data) => {
+    const price = parseFloat(data.buy_price) || 0;
+    let qty = parseFloat(data.quantity) || 0;
+    let amt = parseFloat(data.amount) || 0;
+    const orig = id === 'new' ? null : cryptoBuyGrid.rows.find(x => String(x.id) === String(id));
+    if (orig) {
+      const oPrice = parseFloat(orig.buy_price) || 0;
+      const oQty = parseFloat(orig.quantity) || 0;
+      const oAmt = (orig.amount != null && orig.amount !== 0) ? parseFloat(orig.amount) : oPrice * oQty;
+      const amtChanged = Math.abs(amt - oAmt) > 1;
+      const priceChanged = Math.abs(price - oPrice) > Math.max(1, Math.abs(oPrice) * 1e-6);
+      const qtyChanged = Math.abs(qty - oQty) > 1e-8;
+      if (amtChanged && !priceChanged && !qtyChanged && price > 0) {
+        qty = amt / price;
+      } else {
+        amt = price * qty;
+      }
+    } else if (amt > 0 && !qty && price > 0) {
+      qty = amt / price;
+    } else {
+      amt = price * qty;
+    }
+    data.quantity = qty;
+    data.amount = amt;
+  },
   onLoad: rows => {
     const curYm = new Date().toISOString().slice(0, 7);
-    const total = rows.reduce((s, r) => s + (r.buy_price || 0) * (r.quantity || 0), 0);
+    const amtOf = r => (r.amount || (r.buy_price || 0) * (r.quantity || 0));
+    const total = rows.reduce((s, r) => s + amtOf(r), 0);
     const monthly = rows.filter(r => (r.buy_date || '').slice(0, 7) === curYm)
-                        .reduce((s, r) => s + (r.buy_price || 0) * (r.quantity || 0), 0);
+                        .reduce((s, r) => s + amtOf(r), 0);
     const tEl = document.getElementById('crypto-buy-total');
     const mEl = document.getElementById('crypto-buy-monthly');
     if (tEl) tEl.textContent = fmt(Math.round(total)) + '원';
@@ -3645,7 +3673,8 @@ async function initPage() {
     stockGrid.load(),
     etfGrid.load(),
     cryptoGrid.load(),
-    cryptoSellGrid.load()
+    cryptoSellGrid.load(),
+    cryptoBuyGrid.load()
   ]);
 
   // ETF 분할계획기 셀렉트박스 옵션 빌드

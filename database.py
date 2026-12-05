@@ -559,6 +559,7 @@ def init_db():
             buy_price   REAL DEFAULT 0,
             quantity    REAL DEFAULT 0,
             memo        TEXT,
+            amount      REAL DEFAULT 0,
             created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 

@@ -3749,9 +3749,13 @@ def _ensure_crypto_buy_table(db):
             id SERIAL PRIMARY KEY, buy_date DATE NOT NULL,
             name TEXT NOT NULL, symbol TEXT, exchange TEXT,
             buy_price REAL DEFAULT 0, quantity REAL DEFAULT 0,
-            memo TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            memo TEXT, amount REAL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    # 기존 테이블에 amount 컬럼이 없으면 추가하고, 비어 있는 행은 단가×수량으로 채운다
+    cur.execute("ALTER TABLE crypto_buy ADD COLUMN IF NOT EXISTS amount REAL DEFAULT 0")
+    cur.execute("UPDATE crypto_buy SET amount = buy_price * quantity WHERE amount IS NULL OR amount = 0")
     # 워커 2개가 09:05에 동시에 돌 때 같은 날 2건이 생기지 않게 하루 1건으로 묶는다
     cur.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS crypto_buy_auto_daily_uidx
@@ -3772,11 +3776,14 @@ def api_crypto_buy():
         db.close()
         return jsonify(rows)
     data = request.json
+    _bp = float(data.get('buy_price') or 0)
+    _qt = float(data.get('quantity') or 0)
+    _am = float(data.get('amount') or 0) or _bp * _qt
     cur = db.cursor()
     cur.execute(
-        "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo, amount) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (data.get('buy_date'), data.get('name'), data.get('symbol'), data.get('exchange'),
-         data.get('buy_price', 0), data.get('quantity', 0), data.get('memo'))
+         _bp, _qt, data.get('memo'), _am)
     )
     cur.close()
     db.commit()
@@ -3790,10 +3797,13 @@ def api_crypto_buy_detail(rid):
     if request.method == 'PUT':
         data = request.json
         cur = db.cursor()
+        _bp = float(data.get('buy_price') or 0)
+        _qt = float(data.get('quantity') or 0)
+        _am = float(data.get('amount') or 0) or _bp * _qt
         cur.execute(
-            "UPDATE crypto_buy SET buy_date=%s, name=%s, symbol=%s, exchange=%s, buy_price=%s, quantity=%s, memo=%s WHERE id=%s",
+            "UPDATE crypto_buy SET buy_date=%s, name=%s, symbol=%s, exchange=%s, buy_price=%s, quantity=%s, memo=%s, amount=%s WHERE id=%s",
             (data.get('buy_date'), data.get('name'), data.get('symbol'), data.get('exchange'),
-             data.get('buy_price', 0), data.get('quantity', 0), data.get('memo'), rid)
+             _bp, _qt, data.get('memo'), _am, rid)
         )
         cur.close()
         db.commit()
@@ -3858,9 +3868,9 @@ def _run_crypto_auto_buy(force=False):
             return {'ok': False, 'skipped': 'price_fetch_failed'}
         qty = amount / price
         cur.execute(
-            "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo) VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo, amount) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (buy_date, symbol) WHERE memo = '매일 자동 매수' DO NOTHING",
-            (today, name, symbol, exchange, price, qty, AUTO_BUY_MEMO))
+            (today, name, symbol, exchange, price, qty, AUTO_BUY_MEMO, amount))
         if cur.rowcount == 0:
             # 다른 워커가 같은 날 먼저 기록함 (09:05 동시 실행 대비)
             cur.close()
