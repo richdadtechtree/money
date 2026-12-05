@@ -3752,6 +3752,11 @@ def _ensure_crypto_buy_table(db):
             memo TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    # 워커 2개가 09:05에 동시에 돌 때 같은 날 2건이 생기지 않게 하루 1건으로 묶는다
+    cur.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS crypto_buy_auto_daily_uidx
+        ON crypto_buy (buy_date, symbol) WHERE memo = '매일 자동 매수'
+    """)
     db.commit()
     cur.close()
 
@@ -3853,8 +3858,14 @@ def _run_crypto_auto_buy(force=False):
             return {'ok': False, 'skipped': 'price_fetch_failed'}
         qty = amount / price
         cur.execute(
-            "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO crypto_buy (buy_date, name, symbol, exchange, buy_price, quantity, memo) VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (buy_date, symbol) WHERE memo = '매일 자동 매수' DO NOTHING",
             (today, name, symbol, exchange, price, qty, AUTO_BUY_MEMO))
+        if cur.rowcount == 0:
+            # 다른 워커가 같은 날 먼저 기록함 (09:05 동시 실행 대비)
+            cur.close()
+            db.rollback()
+            return {'ok': False, 'skipped': 'already_recorded', 'date': str(today)}
         # 보유 수량·평단가 갱신 (없으면 새로 만듦)
         cur.execute("SELECT id, buy_price, quantity FROM crypto WHERE symbol=%s AND exchange=%s ORDER BY id LIMIT 1",
                     (symbol, exchange))
